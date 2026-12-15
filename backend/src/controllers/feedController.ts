@@ -1,14 +1,15 @@
-import { Request, Response } from "express";
+import type { Request, Response } from "express";
 import { v4 as uuidv4 } from "uuid";
+import type { AuthRequest } from "../middleware/auth.js";
 import {
-  getAllFeedPosts,
-  findFeedPostById,
-  incrementLikes,
   decrementLikes,
+  findFeedPostById,
+  getAllFeedPosts,
+  incrementLikes,
   incrementShares,
   insertComment,
 } from "../models/FeedPost.js";
-import type { AuthRequest } from "../middleware/auth.js";
+import { findUserById } from "../models/User.js";
 
 const formatViews = (n: number): string => {
   if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
@@ -35,42 +36,41 @@ export const getFeedPost = (req: Request, res: Response): void => {
 };
 
 export const likePost = (req: AuthRequest, res: Response): void => {
-  const post = findFeedPostById(req.params.id as string);
-  if (!post) {
-    res.status(404).json({ error: "Post not found" });
+  const likes = incrementLikes(req.params.id as string, req.userId!);
+  if (likes === undefined) {
+    res.status(404).json({ error: "Publication introuvable" });
     return;
   }
-  const likes = incrementLikes(req.params.id as string);
   res.json({ likes });
 };
 
 export const unlikePost = (req: AuthRequest, res: Response): void => {
-  const post = findFeedPostById(req.params.id as string);
-  if (!post) {
-    res.status(404).json({ error: "Post not found" });
+  const likes = decrementLikes(req.params.id as string, req.userId!);
+  if (likes === undefined) {
+    res.status(404).json({ error: "Publication introuvable" });
     return;
   }
-  const likes = decrementLikes(req.params.id as string);
   res.json({ likes });
 };
 
 export const addComment = (req: AuthRequest, res: Response): void => {
   const post = findFeedPostById(req.params.id as string);
   if (!post) {
-    res.status(404).json({ error: "Post not found" });
+    res.status(404).json({ error: "Publication introuvable" });
     return;
   }
 
-  const { text, userName } = req.body;
-  if (!text) {
-    res.status(400).json({ error: "Comment text is required" });
+  const text = typeof req.body?.text === "string" ? req.body.text.trim() : "";
+  if (!text || text.length > 500) {
+    res.status(400).json({ error: "Le commentaire doit faire entre 1 et 500 caractères" });
     return;
   }
 
+  const user = findUserById(req.userId!);
   const comment = insertComment(req.params.id as string, {
     id: uuidv4(),
     userId: req.userId!,
-    userName: userName || "Anonymous",
+    userName: user?.name || "Anonyme",
     text,
   });
 

@@ -13,7 +13,9 @@ interface AuthContextType {
   user: User | null;
   token: string | null;
   isLoading: boolean;
-  loginWithGoogle: (token: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
+  signup: (name: string, email: string, password: string) => Promise<void>;
+  loginWithGoogle: (token: string) => Promise<AuthResponse>;
   logout: () => void;
   refreshUser: () => Promise<void>;
 }
@@ -48,19 +50,24 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     }
   }, []);
 
+  const applySession = (response: AuthResponse) => {
+    setUser(response.user);
+    setToken(response.token);
+    localStorage.setItem("auth_token", response.token);
+  };
+
+  const login = async (email: string, password: string) => {
+    applySession(await api.auth.login(email, password));
+  };
+
+  const signup = async (name: string, email: string, password: string) => {
+    applySession(await api.auth.signup(name, email, password));
+  };
+
   const loginWithGoogle = async (googleToken: string) => {
-    try {
-      // This will be implemented with Google auth endpoint
-      const response = await api.auth.googleLogin(googleToken);
-      const { user: newUser, token: newToken } = response;
-      
-      setUser(newUser);
-      setToken(newToken);
-      localStorage.setItem("auth_token", newToken);
-    } catch (error) {
-      console.error("Google login failed:", error);
-      throw error;
-    }
+    const response = await api.auth.googleLogin(googleToken);
+    applySession(response);
+    return response;
   };
 
   const logout = () => {
@@ -87,6 +94,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
         user,
         token,
         isLoading,
+        login,
+        signup,
         loginWithGoogle,
         logout,
         refreshUser,

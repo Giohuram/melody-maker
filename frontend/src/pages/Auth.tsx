@@ -1,13 +1,26 @@
-import { useState, useRef } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
-import { Eye, EyeOff, Mail, Lock, User, Zap, ArrowRight, Music2, Headphones, Mic2 } from "lucide-react";
+import { useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { motion } from "framer-motion";
+import { ArrowRight, Eye, EyeOff, Headphones, Lock, Mail, Mic2, Music2, User, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { useAuth } from "@/contexts/AuthContext";
-import { api } from "@/lib/api";
 import logoImg from "@/assets/lyricwave-logo.png";
+
+interface GooglePromptMoment {
+  isNotDisplayed: () => boolean;
+  isSkippedMoment: () => boolean;
+}
+
+interface GoogleIdentity {
+  initialize: (config: {
+    client_id: string;
+    callback: (response: { credential: string }) => void;
+  }) => void;
+  prompt: (callback: (notification: GooglePromptMoment) => void) => void;
+  renderButton: (parent: HTMLElement, options: { theme: string; size: string; width: string }) => void;
+}
 
 const FloatingNote = ({ x, y, delay, symbol }: { x: string; y: string; delay: number; symbol: string }) => (
   <motion.div
@@ -29,91 +42,121 @@ const WaveBar = ({ delay, height }: { delay: number; height: number }) => (
 );
 
 const Auth = () => {
+  const [mode, setMode] = useState<"login" | "signup">("login");
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState("");
   const [showNewUserModal, setShowNewUserModal] = useState(false);
   const [pendingGoogleUser, setPendingGoogleUser] = useState<{ name: string; email: string } | null>(null);
-  
+
   const navigate = useNavigate();
-  const { loginWithGoogle } = useAuth();
-
+  const location = useLocation();
+  const { login, signup, loginWithGoogle } = useAuth();
+  const loginWithGoogleRef = useRef(loginWithGoogle);
+  loginWithGoogleRef.current = loginWithGoogle;
   const googleInitialized = useRef(false);
+  const destination = (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || "/dashboard";
 
-  const handleGoogleSignIn = async () => {
+  const finishAuth = () => navigate(destination, { replace: true });
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
     setIsLoading(true);
     try {
-      // Load Google Identity Services script if not loaded
-      if (!(window as any).google?.accounts) {
+      if (mode === "signup") await signup(name.trim(), email.trim(), password);
+      else await login(email.trim(), password);
+      finishAuth();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Connexion impossible");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDemo = async () => {
+    setError("");
+    setIsLoading(true);
+    try {
+      await login("test@test.com", "password123");
+      finishAuth();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Compte démo indisponible");
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+    if (!clientId) {
+      setError("Google n'est pas configuré en local. Utilise l'email ou le compte démo.");
+      return;
+    }
+
+    setError("");
+    setIsLoading(true);
+    try {
+      if (!(window as Window & { google?: { accounts?: { id?: GoogleIdentity } } }).google?.accounts?.id) {
         await new Promise<void>((resolve, reject) => {
           const script = document.createElement("script");
           script.src = "https://accounts.google.com/gsi/client";
           script.async = true;
           script.defer = true;
           script.onload = () => resolve();
-          script.onerror = () => reject(new Error("Failed to load Google script"));
+          script.onerror = () => reject(new Error("Chargement Google impossible"));
           document.head.appendChild(script);
         });
       }
 
-      const google = (window as any).google;
-      
-      // Only initialize once
+      const google = (window as Window & { google?: { accounts?: { id?: GoogleIdentity } } }).google?.accounts?.id;
+      if (!google) throw new Error("Google indisponible");
+
       if (!googleInitialized.current) {
-        google.accounts.id.initialize({
-          client_id: import.meta.env.VITE_GOOGLE_CLIENT_ID || "233486388749-2b2qke42cj5iseqblj1bffkfli63b2l8.apps.googleusercontent.com",
-          callback: async (response: any) => {
-            try {
-              const result = await api.auth.googleLogin(response.credential);
-              localStorage.setItem("auth_token", result.token);
-              
-              if (result.isNewUser) {
-                setPendingGoogleUser({ name: result.user.name, email: result.user.email });
-                setShowNewUserModal(true);
-              } else {
-                navigate("/dashboard");
+        google.initialize({
+          client_id: clientId,
+          callback: (response) => {
+            void (async () => {
+              try {
+                const result = await loginWithGoogleRef.current(response.credential);
+                if (result.isNewUser) {
+                  setPendingGoogleUser({ name: result.user.name, email: result.user.email });
+                  setShowNewUserModal(true);
+                } else {
+                  finishAuth();
+                }
+              } catch (err) {
+                setError(err instanceof Error ? err.message : "Authentification Google impossible");
+              } finally {
+                setIsLoading(false);
               }
-            } catch (err) {
-              console.error("Google auth API error:", err);
-              alert("Erreur d'authentification. Veuillez réessayer.");
-            } finally {
-              setIsLoading(false);
-            }
+            })();
           },
         });
         googleInitialized.current = true;
       }
 
-      google.accounts.id.prompt((notification: any) => {
+      google.prompt((notification) => {
         if (notification.isNotDisplayed() || notification.isSkippedMoment()) {
-          google.accounts.id.renderButton(
-            document.getElementById("google-signin-btn"),
-            { theme: "outline", size: "large", width: "100%" }
-          );
+          const host = document.getElementById("google-signin-btn");
+          if (host) google.renderButton(host, { theme: "outline", size: "large", width: "100%" });
           setIsLoading(false);
         }
       });
-    } catch (error) {
-      console.error("Google sign-in error:", error);
+    } catch (err) {
       setIsLoading(false);
-      alert("Erreur lors du chargement de Google Sign-In");
+      setError(err instanceof Error ? err.message : "Connexion Google impossible");
     }
   };
 
-  const handleNewUserConfirm = async () => {
-    if (!pendingGoogleUser) return;
-    
-    try {
-      setShowNewUserModal(false);
-      navigate("/dashboard");
-    } catch (error) {
-      console.error("New user confirmation error:", error);
-    }
+  const handleNewUserConfirm = () => {
+    setShowNewUserModal(false);
+    finishAuth();
   };
 
-  const notes = ["♪", "♫", "♩", "♬", "🎵", "🎶", "🎸", "🥁", "🎹", "🎤"];
   const floatingNotes = [
     { x: "5%", y: "15%", delay: 0, symbol: "♪" },
     { x: "90%", y: "20%", delay: 0.8, symbol: "♫" },
@@ -221,46 +264,112 @@ const Auth = () => {
               transition={{ duration: 0.2 }}
               className="space-y-4"
             >
-              <div className="mb-6">
+              <div className="mb-2">
                 <h2 className="font-heading text-2xl font-black mb-1">
-                  Bienvenue sur LyricWave 🎵
+                  {mode === "login" ? "Connexion" : "Créer un compte"}
                 </h2>
                 <p className="text-muted-foreground text-sm">
-                  Connectez-vous avec Google pour commencer à créer des vidéos lyrics incroyables.
+                  {mode === "login"
+                    ? "Retrouve tes projets et génère les paroles de ta prochaine chanson."
+                    : "Un compte suffit pour enregistrer tes paroles et tes vidéos."}
                 </p>
               </div>
 
-              {/* Google Sign-In Button */}
-              <div id="google-signin-btn" className="w-full"></div>
+              <form onSubmit={(event) => { void handleSubmit(event); }} className="space-y-3">
+                {mode === "signup" && (
+                  <div className="relative">
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                    <Input
+                      value={name}
+                      onChange={(event) => setName(event.target.value)}
+                      placeholder="Ton nom"
+                      autoComplete="name"
+                      className="pl-10 h-11 bg-muted/40 border-border/50"
+                    />
+                  </div>
+                )}
+                <div className="relative">
+                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    placeholder="Email"
+                    autoComplete="email"
+                    required
+                    className="pl-10 h-11 bg-muted/40 border-border/50"
+                  />
+                </div>
+                <div className="relative">
+                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <Input
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder="Mot de passe"
+                    autoComplete={mode === "login" ? "current-password" : "new-password"}
+                    required
+                    minLength={8}
+                    className="pl-10 pr-10 h-11 bg-muted/40 border-border/50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((current) => !current)}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                    aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {error && <p className="text-sm text-destructive">{error}</p>}
+                <Button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full h-11 bg-gradient-primary text-primary-foreground border-0 font-semibold gap-2"
+                >
+                  {isLoading ? "Connexion..." : mode === "login" ? "Se connecter" : "Créer mon compte"}
+                  {!isLoading && <ArrowRight className="w-4 h-4" />}
+                </Button>
+              </form>
+
               <Button
-                onClick={handleGoogleSignIn}
+                type="button"
+                variant="outline"
+                onClick={() => { void handleDemo(); }}
                 disabled={isLoading}
-                className="w-full h-12 bg-background border border-border/60 hover:bg-muted/50 font-semibold text-base rounded-xl gap-2"
+                className="w-full border-border/60"
               >
-                <svg className="w-5 h-5" viewBox="0 0 24 24">
-                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                  <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
-                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-                </svg>
-                {isLoading ? "Connexion en cours..." : "Continuer avec Google"}
+                Essayer le compte démo
               </Button>
 
-              <div className="relative">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-border/40" />
-                </div>
-                <div className="relative flex justify-center text-xs text-muted-foreground bg-card px-3">
-                  Connexion sécurisée via Google
-                </div>
-              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode((current) => current === "login" ? "signup" : "login");
+                  setError("");
+                }}
+                className="w-full text-sm text-muted-foreground hover:text-foreground"
+              >
+                {mode === "login" ? "Pas encore de compte ? Inscription" : "Déjà un compte ? Connexion"}
+              </button>
+
+              <div id="google-signin-btn" className="w-full" />
+              <Button
+                type="button"
+                onClick={() => { void handleGoogleSignIn(); }}
+                disabled={isLoading}
+                variant="outline"
+                className="w-full h-11 border-border/60 font-semibold gap-2"
+              >
+                Continuer avec Google
+              </Button>
             </motion.div>
 
             <p className="text-center text-xs text-muted-foreground mt-6">
               En continuant, vous acceptez nos{" "}
-              <a href="#" className="hover:text-muted-foreground">Conditions d'utilisation</a>{" "}
+              <a href="/terms" className="hover:text-foreground">Conditions d'utilisation</a>{" "}
               et notre{" "}
-              <a href="#" className="hover:text-muted-foreground">Politique de confidentialité</a>.
+              <a href="/privacy" className="hover:text-foreground">Politique de confidentialité</a>.
             </p>
           </motion.div>
         </div>
@@ -288,7 +397,7 @@ const Auth = () => {
           <div className="flex gap-3 mt-4">
             <Button
               variant="outline"
-              onClick={() => setShowNewUserModal(false)}
+              onClick={handleNewUserConfirm}
               className="flex-1"
             >
               Plus tard

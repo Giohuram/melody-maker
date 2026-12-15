@@ -1,8 +1,11 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { ChevronRight, ChevronLeft, Check } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { api } from "@/lib/api";
 import Navbar from "@/components/layout/Navbar";
 import AudioUploader from "@/components/project/AudioUploader";
 import LyricsEditor from "@/components/project/LyricsEditor";
@@ -16,8 +19,18 @@ interface LyricTiming { text: string; startTime: number; endTime: number; orderI
 
 const STEPS = ["Upload", "Paroles", "Sync", "Style", "Aperçu", "Export"];
 
+const formatClock = (seconds?: number) => {
+  if (!seconds || !Number.isFinite(seconds)) return "0:00";
+  const minutes = Math.floor(seconds / 60);
+  const remain = Math.floor(seconds % 60);
+  return `${minutes}:${remain.toString().padStart(2, "0")}`;
+};
+
 const CreateProject = () => {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialProjectId = useRef(searchParams.get("project"));
   const [step, setStep] = useState(0);
+  const [projectId, setProjectId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [artist, setArtist] = useState("");
   const [audio, setAudio] = useState<UploadedFile | null>(null);
@@ -30,11 +43,70 @@ const CreateProject = () => {
     textPosition: "center", transition: "fade", showProgress: false, karaoke: false, textColor: "#FFFFFF", textAlign: "left",
   });
 
+  useEffect(() => {
+    const id = initialProjectId.current;
+    if (!id) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const { project } = await api.projects.get(id);
+        if (cancelled) return;
+        setProjectId(project.id);
+        setTitle(project.title);
+        setArtist(project.artist);
+        setLyrics(project.lyrics ?? []);
+        if (project.style && typeof project.style === "object") {
+          setStyle((current) => ({ ...current, ...(project.style as Partial<VideoStyle>) }));
+        }
+        if ((project.lyrics ?? []).length > 0) setStep(1);
+      } catch (error) {
+        if (!cancelled) toast.error(error instanceof Error ? error.message : "Projet introuvable");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   const canNext = () => {
-    if (step === 0) return !!audio && !!cover;
     if (step === 1) return lyrics.length > 0;
-    if (step === 2) return timings.length > 0;
+    if (step === 2) return !!audio && timings.length > 0;
     return true;
+  };
+
+  const persistDraft = async () => {
+    const songTitle = title.trim();
+    const songArtist = artist.trim();
+    if (!songTitle || !songArtist) return;
+
+    const payload = {
+      title: songTitle,
+      artist: songArtist,
+      format: style.format,
+      duration: formatClock(audio?.duration),
+      lyrics,
+      style,
+    };
+
+    try {
+      if (!projectId) {
+        const { project } = await api.projects.create(payload);
+        setProjectId(project.id);
+        setSearchParams({ project: project.id }, { replace: true });
+        toast.success("Projet enregistré dans le tableau de bord");
+      } else {
+        await api.projects.update(projectId, payload);
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Enregistrement impossible");
+    }
+  };
+
+  const goNext = () => {
+    void (async () => {
+      if (step >= 1) await persistDraft();
+      setStep((current) => current + 1);
+    })();
   };
 
   return (
@@ -58,6 +130,9 @@ const CreateProject = () => {
                 className="flex-1 bg-muted/50 border-border/40 h-11"
               />
             </div>
+            <p className="text-xs text-muted-foreground -mt-2 mb-4">
+              Le titre devient le refrain. Avec l'artiste, le projet est enregistré au passage à l'étape suivante.
+            </p>
 
             {/* Step indicators */}
             <div className="flex items-center gap-0 overflow-x-auto pb-1">
@@ -98,9 +173,25 @@ const CreateProject = () => {
                 exit={{ opacity: 0, x: -20 }}
                 transition={{ duration: 0.25 }}
               >
-                {step === 0 && <AudioUploader audio={audio} cover={cover} onAudioChange={setAudio} onCoverChange={setCover} />}
-                {step === 1 && <LyricsEditor lyrics={lyrics} onChange={setLyrics} />}
-                {step === 2 && (
+                {step === 0 && (
+                  <div className="space-y-4">
+                    <p className="text-sm text-muted-foreground">
+                      Tu peux passer cette étape pour écrire ou générer les paroles. L'audio et la pochette servent à la vidéo.
+                    </p>
+                    <AudioUploader audio={audio} cover={cover} onAudioChange={setAudio} onCoverChange={setCover} />
+                  </div>
+                )}
+                {step === 1 && <LyricsEditor lyrics={lyrics} onChange={setLyrics} title={title} artist={artist} />}
+                {step === 2 && !audio && (
+                  <div className="space-y-4">
+                    <h2 className="font-heading text-xl font-bold">Audio requis pour la synchro</h2>
+                    <p className="text-sm text-muted-foreground">
+                      Ajoute un fichier audio à l'étape Upload pour caler les paroles. Tu peux déjà copier le texte généré.
+                    </p>
+                    <Button variant="outline" onClick={() => setStep(0)}>Retour à l'upload</Button>
+                  </div>
+                )}
+                {step === 2 && audio && (
                   <SyncTimeline
                     lyrics={lyrics}
                     audioDuration={audio?.duration || 180}
@@ -151,7 +242,7 @@ const CreateProject = () => {
             </Button>
             {step < STEPS.length - 1 && (
               <Button
-                onClick={() => setStep(s => s + 1)}
+                onClick={goNext}
                 disabled={!canNext()}
                 className="gap-2 bg-gradient-primary text-primary-foreground border-0 hover:opacity-90 font-semibold text-sm"
               >

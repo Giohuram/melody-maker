@@ -4,7 +4,7 @@ import { motion } from "framer-motion";
 import {
   Plus, Search, Grid3X3, List, Music2, Clock, CheckCircle2,
   AlertCircle, Loader2, MoreVertical, Play, Trash2, Copy,
-  Download, TrendingUp, Zap, Film,
+  TrendingUp, Zap, Film,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,8 +12,7 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import Navbar from "@/components/layout/Navbar";
-import { api } from "@/lib/api";
-import { useAuth } from "@/contexts/AuthContext";
+import { api, type Project as ApiProject } from "@/lib/api";
 
 type ProjectStatus = "draft" | "processing" | "completed" | "failed";
 type VideoFormat = "tiktok" | "youtube" | "youtube-full" | "instagram" | "shorts";
@@ -47,28 +46,28 @@ const filterLabels: Record<string, string> = {
   all: "Tous", draft: "Brouillon", processing: "En cours", completed: "Terminé", failed: "Échoué",
 };
 
+const toCard = (project: ApiProject): Project => ({
+  id: String(project.id),
+  title: project.title || "Sans titre",
+  artist: project.artist || "Artiste inconnu",
+  status: project.status || "draft",
+  format: (project.format || "tiktok") as VideoFormat,
+  createdAt: project.createdAt || new Date().toISOString(),
+  duration: project.duration || "0:00",
+});
+
 const Dashboard = () => {
   const [view, setView] = useState<"grid" | "list">("grid");
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<"all" | ProjectStatus>("all");
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
-  const { user } = useAuth();
 
   useEffect(() => {
     const fetchProjects = async () => {
       try {
         const data = await api.projects.getAll();
-        const mapped = data.map((p: any) => ({
-          id: String(p.id),
-          title: p.title || "Sans titre",
-          artist: p.artist || "Artiste inconnu",
-          status: (p.status || "draft") as ProjectStatus,
-          format: (p.format || "tiktok") as VideoFormat,
-          createdAt: p.created_at || new Date().toISOString(),
-          duration: p.duration || "0:00",
-        }));
-        setProjects(mapped);
+        setProjects(data.map(toCard));
       } catch (err) {
         console.error("Error fetching projects:", err);
         setProjects([]);
@@ -78,6 +77,32 @@ const Dashboard = () => {
     };
     fetchProjects();
   }, []);
+
+  const duplicateProject = async (id: string) => {
+    try {
+      const { project } = await api.projects.get(id);
+      const { project: copy } = await api.projects.create({
+        title: `${project.title} (copie)`,
+        artist: project.artist,
+        format: project.format,
+        duration: project.duration,
+        lyrics: project.lyrics,
+        style: project.style,
+      });
+      setProjects((current) => [toCard(copy), ...current]);
+    } catch (err) {
+      console.error("Error duplicating project:", err);
+    }
+  };
+
+  const removeProject = async (id: string) => {
+    try {
+      await api.projects.delete(id);
+      setProjects((current) => current.filter((project) => project.id !== id));
+    } catch (err) {
+      console.error("Error deleting project:", err);
+    }
+  };
 
   const stats = [
     { label: "Total Projets", value: String(projects.length), icon: Film, color: "text-primary" },
@@ -186,7 +211,11 @@ const Dashboard = () => {
           </motion.div>
 
           {/* Projects */}
-          {filtered.length === 0 ? (
+          {loading ? (
+            <div className="flex justify-center py-20">
+              <Loader2 className="w-8 h-8 animate-spin text-primary" />
+            </div>
+          ) : filtered.length === 0 ? (
             <div className="text-center py-16 sm:py-20">
               <Music2 className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
               <p className="text-muted-foreground">Aucun projet trouvé. Créez votre premier !</p>
@@ -200,9 +229,9 @@ const Dashboard = () => {
           ) : (
             <div className={view === "grid" ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6" : "flex flex-col gap-3"}>
               {filtered.map((project, index) => {
-                const status = statusConfig[project.status];
+                const status = statusConfig[project.status] ?? statusConfig.draft;
                 const StatusIcon = status.icon;
-                const format = formatConfig[project.format];
+                const format = formatConfig[project.format] ?? formatConfig.tiktok;
 
                 return (
                   <motion.div
@@ -240,7 +269,9 @@ const Dashboard = () => {
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <h3 className="font-heading font-bold truncate text-sm sm:text-base">{project.title}</h3>
+                          <Link to={`/create?project=${project.id}`} className="block min-w-0">
+                            <h3 className="font-heading font-bold truncate text-sm sm:text-base hover:text-primary">{project.title}</h3>
+                          </Link>
                           <p className="text-xs sm:text-sm text-muted-foreground">{project.artist}</p>
                         </div>
                         <DropdownMenu>
@@ -250,15 +281,10 @@ const Dashboard = () => {
                             </button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="bg-card border-border/60">
-                            <DropdownMenuItem className="gap-2 cursor-pointer text-sm">
+                            <DropdownMenuItem className="gap-2 cursor-pointer text-sm" onSelect={() => { void duplicateProject(project.id); }}>
                               <Copy className="w-4 h-4" /> Dupliquer
                             </DropdownMenuItem>
-                            {project.status === "completed" && (
-                              <DropdownMenuItem className="gap-2 cursor-pointer text-sm">
-                                <Download className="w-4 h-4" /> Télécharger
-                              </DropdownMenuItem>
-                            )}
-                            <DropdownMenuItem className="gap-2 cursor-pointer text-destructive focus:text-destructive text-sm">
+                            <DropdownMenuItem className="gap-2 cursor-pointer text-destructive focus:text-destructive text-sm" onSelect={() => { void removeProject(project.id); }}>
                               <Trash2 className="w-4 h-4" /> Supprimer
                             </DropdownMenuItem>
                           </DropdownMenuContent>

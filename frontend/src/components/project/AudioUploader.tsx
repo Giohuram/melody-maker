@@ -166,7 +166,7 @@ const AudioUploader = ({ onAudioChange, onCoverChange, audio, cover }: AudioUplo
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 block">
-            🎵 Audio Track *
+            🎵 Audio — optionnel pour l'instant
           </label>
           <DropZone
             accept="audio/mp3,audio/wav,audio/m4a,audio/aac,audio/*"
@@ -183,7 +183,7 @@ const AudioUploader = ({ onAudioChange, onCoverChange, audio, cover }: AudioUplo
 
         <div>
           <label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2 block">
-            🖼️ Cover Art *
+            🖼️ Pochette — optionnelle pour l'instant
           </label>
           <DropZone
             accept="image/jpeg,image/png,image/webp"

@@ -1,14 +1,13 @@
 import Database from "better-sqlite3";
+import bcrypt from "bcryptjs";
+import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import bcrypt from "bcryptjs";
 import { v4 as uuidv4 } from "uuid";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.resolve(__dirname, "../../data/melody-maker.db");
 
-// Ensure data directory exists
-import fs from "fs";
 fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
 
 const db: InstanceType<typeof Database> = new Database(DB_PATH);

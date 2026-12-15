@@ -54,18 +54,20 @@ interface CommentRow {
   created_at: string;
 }
 
+const mapComment = (row: CommentRow): Comment => ({
+  id: row.id,
+  userId: row.user_id,
+  userName: row.user_name,
+  text: row.text,
+  createdAt: row.created_at,
+});
+
 const getCommentsForPost = (postId: string): Comment[] => {
   const rows = db.prepare("SELECT * FROM comments WHERE post_id = ? ORDER BY created_at ASC").all(postId) as CommentRow[];
-  return rows.map((r) => ({
-    id: r.id,
-    userId: r.user_id,
-    userName: r.user_name,
-    text: r.text,
-    createdAt: r.created_at,
-  }));
+  return rows.map(mapComment);
 };
 
-const rowToFeedPost = (row: PostRow): FeedPost => ({
+const rowToFeedPost = (row: PostRow, comments?: Comment[]): FeedPost => ({
   id: row.id,
   userId: row.user_id,
   projectId: row.project_id,
@@ -73,7 +75,7 @@ const rowToFeedPost = (row: PostRow): FeedPost => ({
   artist: row.artist,
   format: row.format,
   likes: row.likes,
-  comments: getCommentsForPost(row.id),
+  comments: comments ?? getCommentsForPost(row.id),
   shares: row.shares,
   views: row.views,
   caption: row.caption,
@@ -86,7 +88,18 @@ const rowToFeedPost = (row: PostRow): FeedPost => ({
 
 export const getAllFeedPosts = (): FeedPost[] => {
   const rows = db.prepare("SELECT * FROM feed_posts ORDER BY created_at DESC").all() as PostRow[];
-  return rows.map(rowToFeedPost);
+  if (rows.length === 0) return [];
+
+  const commentRows = db.prepare("SELECT * FROM comments ORDER BY created_at ASC").all() as CommentRow[];
+  const byPost = new Map<string, Comment[]>();
+  for (const row of commentRows) {
+    const comment = mapComment(row);
+    const list = byPost.get(row.post_id);
+    if (list) list.push(comment);
+    else byPost.set(row.post_id, [comment]);
+  }
+
+  return rows.map((row) => rowToFeedPost(row, byPost.get(row.id) ?? []));
 };
 
 export const findFeedPostById = (id: string): FeedPost | undefined => {
@@ -94,16 +107,35 @@ export const findFeedPostById = (id: string): FeedPost | undefined => {
   return row ? rowToFeedPost(row) : undefined;
 };
 
-export const incrementLikes = (id: string): number => {
-  db.prepare("UPDATE feed_posts SET likes = likes + 1 WHERE id = ?").run(id);
-  const row = db.prepare("SELECT likes FROM feed_posts WHERE id = ?").get(id) as { likes: number } | undefined;
-  return row?.likes ?? 0;
+const readLikes = (postId: string): number | undefined => {
+  const row = db.prepare("SELECT likes FROM feed_posts WHERE id = ?").get(postId) as { likes: number } | undefined;
+  return row?.likes;
 };
 
-export const decrementLikes = (id: string): number => {
-  db.prepare("UPDATE feed_posts SET likes = MAX(0, likes - 1) WHERE id = ?").run(id);
-  const row = db.prepare("SELECT likes FROM feed_posts WHERE id = ?").get(id) as { likes: number } | undefined;
-  return row?.likes ?? 0;
+export const incrementLikes = (postId: string, userId: string): number | undefined => {
+  if (readLikes(postId) === undefined) return undefined;
+  const alreadyLiked = db.prepare("SELECT 1 FROM likes WHERE user_id = ? AND post_id = ?").get(userId, postId);
+  if (!alreadyLiked) {
+    const write = db.transaction(() => {
+      db.prepare("INSERT INTO likes (user_id, post_id) VALUES (?, ?)").run(userId, postId);
+      db.prepare("UPDATE feed_posts SET likes = likes + 1 WHERE id = ?").run(postId);
+    });
+    write();
+  }
+  return readLikes(postId);
+};
+
+export const decrementLikes = (postId: string, userId: string): number | undefined => {
+  if (readLikes(postId) === undefined) return undefined;
+  const alreadyLiked = db.prepare("SELECT 1 FROM likes WHERE user_id = ? AND post_id = ?").get(userId, postId);
+  if (alreadyLiked) {
+    const write = db.transaction(() => {
+      db.prepare("DELETE FROM likes WHERE user_id = ? AND post_id = ?").run(userId, postId);
+      db.prepare("UPDATE feed_posts SET likes = MAX(0, likes - 1) WHERE id = ?").run(postId);
+    });
+    write();
+  }
+  return readLikes(postId);
 };
 
 export const incrementShares = (id: string): number => {

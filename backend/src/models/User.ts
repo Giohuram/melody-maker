@@ -43,11 +43,23 @@ export const findUserById = (id: string): User | undefined => {
   return row ? rowToUser(row) : undefined;
 };
 
-export const createUser = (user: { id: string; name: string; email: string; passwordHash: string; googleId?: string; avatar: string }): User => {
+export const createUser = (user: {
+  id: string;
+  name: string;
+  email: string;
+  passwordHash: string;
+  googleId?: string;
+  avatar: string;
+  verified?: boolean;
+}): User => {
   db.prepare(
-    "INSERT INTO users (id, name, email, password_hash, google_id, avatar, verified) VALUES (?, ?, ?, ?, ?, ?, 0)"
-  ).run(user.id, user.name, user.email, user.passwordHash, user.googleId || null, user.avatar);
+    "INSERT INTO users (id, name, email, password_hash, google_id, avatar, verified) VALUES (?, ?, ?, ?, ?, ?, ?)"
+  ).run(user.id, user.name, user.email, user.passwordHash, user.googleId || null, user.avatar, user.verified ? 1 : 0);
   return findUserById(user.id)!;
+};
+
+export const linkGoogleAccount = (userId: string, googleId: string): void => {
+  db.prepare("UPDATE users SET google_id = ?, verified = 1 WHERE id = ?").run(googleId, userId);
 };
 
 export const findUserByGoogleId = (googleId: string): User | undefined => {

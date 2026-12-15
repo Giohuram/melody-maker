@@ -32,6 +32,32 @@ async function request<T>(
 export interface AuthResponse {
   token: string;
   user: { id: string; name: string; email: string; avatar: string; verified: boolean };
+  isNewUser?: boolean;
+}
+
+export interface Project {
+  id: string;
+  userId: string;
+  title: string;
+  artist: string;
+  status: "draft" | "processing" | "completed" | "failed";
+  format: string;
+  createdAt: string;
+  updatedAt: string;
+  duration: string;
+  lyrics: string[];
+  audioUrl: string | null;
+  coverUrl: string | null;
+  style: Record<string, unknown>;
+}
+
+export interface GeneratedLyrics {
+  text: string;
+  lines: string[];
+  seed: number;
+  mood: string;
+  genre: string;
+  language: string;
 }
 
 export const api = {
@@ -47,25 +73,24 @@ export const api = {
         body: JSON.stringify({ email, password }),
       }),
     googleLogin: (googleToken: string) =>
-      request<AuthResponse & { isNewUser: boolean }>("/auth/google", {
+      request<AuthResponse>("/auth/google", {
         method: "POST",
         body: JSON.stringify({ token: googleToken }),
       }),
     me: () => request<{ user: AuthResponse["user"] }>("/auth/me"),
   },
 
-  // ─── Projects ───────────────────────────────────────
   projects: {
-    getAll: () => request<any[]>("/projects").then((res: any) => res.projects || res || []),
-    list: () => request<{ projects: any[] }>("/projects"),
-    get: (id: string) => request<{ project: any }>(`/projects/${id}`),
-    create: (data: { title: string; artist: string; format?: string; duration?: string; lyrics?: string[]; style?: any }) =>
-      request<{ project: any }>("/projects", {
+    getAll: () => request<{ projects: Project[] }>("/projects").then((res) => res.projects ?? []),
+    list: () => request<{ projects: Project[] }>("/projects"),
+    get: (id: string) => request<{ project: Project }>(`/projects/${id}`),
+    create: (data: { title: string; artist: string; format?: string; duration?: string; lyrics?: string[]; style?: object }) =>
+      request<{ project: Project }>("/projects", {
         method: "POST",
         body: JSON.stringify(data),
       }),
-    update: (id: string, data: Record<string, any>) =>
-      request<{ project: any }>(`/projects/${id}`, {
+    update: (id: string, data: object) =>
+      request<{ project: Project }>(`/projects/${id}`, {
         method: "PUT",
         body: JSON.stringify(data),
       }),
@@ -76,6 +101,20 @@ export const api = {
   },
 
   
-  // ─── Health ─────────────────────────────────────────
+  lyrics: {
+    generate: (data: {
+      theme: string;
+      title?: string;
+      mood: string;
+      genre: string;
+      language: string;
+      seed?: number;
+    }) =>
+      request<GeneratedLyrics>("/lyrics/generate", {
+        method: "POST",
+        body: JSON.stringify(data),
+      }),
+  },
+
   health: () => request<{ status: string; timestamp: string }>("/health"),
 };
